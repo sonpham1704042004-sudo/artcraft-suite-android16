@@ -1,4 +1,4 @@
-name: Build ArtCraft Suite APK (with 7 Rust/WASM Studios)
+name: Build ArtCraft Suite APK (Parallel 7 WASM Studios)
 
 on:
   workflow_dispatch:
@@ -6,14 +6,22 @@ on:
     branches: [ main, master ]
 
 jobs:
-  build-wasm-and-apk:
+  build-studio:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: photocraft,  repo: photocraft,  webdir: photocraft-web }
+          - { id: designcraft, repo: designcraft, webdir: designcraft-web }
+          - { id: vectorcraft, repo: vectorcraft, webdir: vectorcraft-web }
+          - { id: lightcraft,  repo: lightcraft,  webdir: lightcraft-web }
+          - { id: effectcraft, repo: effectcraft, webdir: effectcraft-web }
+          - { id: filmcraft,   repo: filmcraft,   webdir: filmcraft-web }
+          - { id: printcraft,  repo: printcraft,  webdir: pdfcraft-web }
 
     steps:
-      - name: Checkout ArtCraft Suite Android project
-        uses: actions/checkout@v4
-
       - name: Set up Rust + wasm32 target
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -22,48 +30,57 @@ jobs:
       - name: Install trunk
         run: cargo install trunk --locked
 
+      - name: Clone & Build ${{ matrix.id }}
+        run: |
+          mkdir -p /tmp/out
+          git clone --depth 1 "https://github.com/storytold/${{ matrix.repo }}.git" "/tmp/repo"
+          if [ -f "/tmp/repo/apps/${{ matrix.webdir }}/index.html" ]; then
+            cd "/tmp/repo/apps/${{ matrix.webdir }}"
+            trunk build --release
+            cp -r dist/* /tmp/out/
+          else
+            echo "WARN: index.html missing in ${{ matrix.repo }}/apps/${{ matrix.webdir }}"
+            echo "<!DOCTYPE html><html><body><h2>${{ matrix.id }} web target missing index.html</h2></body></html>" > /tmp/out/index.html
+          fi
+
+      - name: Upload ${{ matrix.id }} WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-${{ matrix.id }}
+          path: /tmp/out
+
+  package-apk:
+    needs: build-studio
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout ArtCraft Suite Android project
+        uses: actions/checkout@v4
+
+      - name: Download all WASM artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wasm-*
+          path: /tmp/wasm
+
+      - name: Copy WASM studios into assets/www/
+        run: |
+          mkdir -p app/src/main/assets/www
+          for d in /tmp/wasm/wasm-*; do
+            [ -d "$d" ] || continue
+            id="${d##*/wasm-}"
+            mkdir -p "app/src/main/assets/www/$id"
+            cp -r "$d"/* "app/src/main/assets/www/$id/"
+          done
+          ls -la app/src/main/assets/www
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Check pre-installed Android SDK
-        run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" || true
-
-      - name: Clone & Build 7 *craft WASM studios into assets/www/
-        run: |
-          mkdir -p app/src/main/assets/www /tmp/repos
-          build_studio() {
-            local id="$1"
-            local repo="$2"
-            local webdir="$3"
-            echo "=== Cloning $id (storytold/$repo) ==="
-            git clone --depth 1 "https://github.com/storytold/${repo}.git" "/tmp/repos/${repo}" || { echo "WARN: clone $repo failed"; return 0; }
-            if [ -f "/tmp/repos/${repo}/apps/${webdir}/index.html" ]; then
-              echo "=== Building $id ($repo/apps/$webdir) ==="
-              cd "/tmp/repos/${repo}/apps/${webdir}"
-              trunk build --release && {
-                mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets/www/$id"
-                cp -r dist/* "$GITHUB_WORKSPACE/app/src/main/assets/www/$id/"
-                echo "[OK] $id WASM built"
-              } || echo "WARN: trunk build $id failed"
-              cd "$GITHUB_WORKSPACE"
-            else
-              echo "WARN: index.html missing in $repo/apps/$webdir, skipping"
-            fi
-            rm -rf "/tmp/repos/${repo}"
-          }
-          build_studio photocraft photocraft photocraft-web
-          build_studio designcraft designcraft designcraft-web
-          build_studio vectorcraft vectorcraft vectorcraft-web
-          build_studio lightcraft lightcraft lightcraft-web
-          build_studio effectcraft effectcraft effectcraft-web
-          build_studio filmcraft filmcraft filmcraft-web
-          build_studio printcraft printcraft pdfcraft-web
-          ls -la "$GITHUB_WORKSPACE/app/src/main/assets/www"
 
       - name: Install Gradle 8.11.1
         run: |
@@ -72,8 +89,7 @@ jobs:
           echo "/tmp/gradle-8.11.1/bin" >> $GITHUB_PATH
 
       - name: Build ArtCraftSuite APK
-        run: |
-          gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload ArtCraftSuite APK
         uses: actions/upload-artifact@v4
