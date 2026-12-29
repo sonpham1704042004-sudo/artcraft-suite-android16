@@ -1,0 +1,44 @@
+name: Build Android 16 APK (PhotoCraft)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK (API 36)
+        uses: android-actions/setup-android@v3
+
+      - name: Download & bundle PhotoCraft Web v0.24.6
+        run: |
+          mkdir -p app/src/main/assets/www
+          curl -fSL -o /tmp/photocraft-web.zip \
+            https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft-web-0.24.6.zip
+          unzip -q /tmp/photocraft-web.zip -d /tmp/pc
+          cp -r /tmp/pc/photocraft-web-0.24.6/* app/src/main/assets/www/
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoCraft-Android16-debug
+          path: app/build/outputs/apk/debug/app-debug.apk

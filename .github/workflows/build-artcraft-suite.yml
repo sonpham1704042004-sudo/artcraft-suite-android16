@@ -1,0 +1,80 @@
+name: Build ArtCraft Suite APK (with 7 Rust/WASM Studios)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-wasm-and-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout ArtCraft Suite Android project
+        uses: actions/checkout@v4
+
+      - name: Set up Rust + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install trunk
+        run: cargo install trunk --locked
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Clone & Build 7 *craft WASM studios into assets/www/
+        run: |
+          mkdir -p app/src/main/assets/www /tmp/repos
+          build_studio() {
+            local id="$1"
+            local repo="$2"
+            local webdir="$3"
+            echo "=== Cloning $id (storytold/$repo) ==="
+            git clone --depth 1 "https://github.com/storytold/${repo}.git" "/tmp/repos/${repo}" || { echo "WARN: clone $repo failed"; return 0; }
+            if [ -f "/tmp/repos/${repo}/apps/${webdir}/index.html" ]; then
+              echo "=== Building $id ($repo/apps/$webdir) ==="
+              cd "/tmp/repos/${repo}/apps/${webdir}"
+              trunk build --release && {
+                mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets/www/$id"
+                cp -r dist/* "$GITHUB_WORKSPACE/app/src/main/assets/www/$id/"
+                echo "[OK] $id WASM built"
+              } || echo "WARN: trunk build $id failed"
+              cd "$GITHUB_WORKSPACE"
+            else
+              echo "WARN: index.html missing in $repo/apps/$webdir, skipping"
+            fi
+            rm -rf "/tmp/repos/${repo}"
+          }
+          build_studio photocraft photocraft photocraft-web
+          build_studio designcraft designcraft designcraft-web
+          build_studio vectorcraft vectorcraft vectorcraft-web
+          build_studio lightcraft lightcraft lightcraft-web
+          build_studio effectcraft effectcraft effectcraft-web
+          build_studio filmcraft filmcraft filmcraft-web
+          build_studio printcraft printcraft pdfcraft-web
+          ls -la "$GITHUB_WORKSPACE/app/src/main/assets/www"
+
+      - name: Install Gradle 8.11.1
+        run: |
+          curl -sL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo "/tmp/gradle-8.11.1/bin" >> $GITHUB_PATH
+
+      - name: Build ArtCraftSuite APK
+        run: |
+          gradle assembleDebug --no-daemon
+
+      - name: Upload ArtCraftSuite APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArtCraftSuite-android16-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
