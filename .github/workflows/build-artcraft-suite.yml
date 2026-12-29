@@ -28,8 +28,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Check pre-installed Android SDK
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" || true
 
       - name: Clone & Build 7 *craft WASM studios into assets/www/
         run: |
